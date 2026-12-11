@@ -24,11 +24,12 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
-      # Every agent's dependencies: `render --check` reads each tool list from the code.
+      # Every agent's dependencies: `check` reads the spec's rules from the SDK, and
+      # `render --check` reads each tool list from the code.
       - run: uv sync --locked --all-packages
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
-      - run: uv run --locked zetra-agents check
+      - run: uv run --locked --all-packages zetra-agents check
       - run: uv run --locked --all-packages zetra-agents render --check
       # An agent's source changed with the same version would never be released.
       - name: Changed agents carry a new version

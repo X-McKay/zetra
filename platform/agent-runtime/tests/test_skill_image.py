@@ -122,3 +122,55 @@ def test_verify_fails_on_a_skill_the_agent_does_not_list(repo, tmp_path):
     skill(app, "stowaway")
     (problem,) = image.verify(app)
     assert "carries stowaway" in problem
+
+
+def own_skill(repo, name: str) -> pathlib.Path:
+    """A skill of the agent's own, at `agents/demo/skills/<name>/`."""
+    return skill(repo / "agents" / "demo", name)
+
+
+def pin(repo, names: list[str], private=True) -> None:
+    agent = repo / "agents" / "demo"
+    (agent / "agent.yaml").write_text(yaml.safe_dump({"name": "demo", "skills": names}))
+    own = agent / "skills" if private else None
+    pinned = [fmt.read(fmt.locate(name, repo / "skills", own)) for name in names]
+    (agent / "skills.lock").write_text(fmt.lock_text(pinned))
+
+
+def test_stage_takes_the_agents_own_skill_and_the_shared_one_into_one_directory(repo, tmp_path):
+    own = own_skill(repo, "health-check")
+    pin(repo, ["health-check", "row-count"])
+    out = tmp_path / "out"
+    assert stage(repo, out) == []
+    assert sorted(p.name for p in (out / "skills").iterdir()) == ["health-check", "row-count"]
+    assert fmt.digest(out / "skills" / "health-check") == fmt.digest(own)
+    # in the image there is one skills directory, and `verify` holds it to the same lock
+    (out / "agent.yaml").write_bytes((repo / "agents" / "demo" / "agent.yaml").read_bytes())
+    here = tmp_path / "bin"
+    here.mkdir()
+    (here / "python3").symlink_to(sys.executable)
+    assert image.verify(out, interpreter_path=str(here)) == []
+
+
+def test_a_changed_own_skill_without_a_new_lock_fails_the_build(repo, tmp_path):
+    own = own_skill(repo, "health-check")
+    pin(repo, ["health-check"])
+    (own / "SKILL.md").write_text(SKILL_MD.format(name="health-check") + "More.\n")
+    assert stage(repo, tmp_path / "out") == [
+        "skill health-check changed since it was pinned in skills.lock"
+    ]
+
+
+def test_a_skill_that_is_both_the_agents_own_and_shared_is_refused(repo, tmp_path):
+    pin(repo, ["row-count"])
+    own_skill(repo, "row-count")
+    assert stage(repo, tmp_path / "out") == [
+        "skill row-count is both the agent's own and a shared skill; rename one"
+    ]
+
+
+def test_an_own_skill_the_agent_does_not_list_stays_out_of_the_image(repo, tmp_path):
+    own_skill(repo, "health-check")
+    out = tmp_path / "out"
+    assert stage(repo, out) == []
+    assert sorted(p.name for p in (out / "skills").iterdir()) == ["row-count"]

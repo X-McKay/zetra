@@ -1,0 +1,4 @@
+{
+  "rule": "the agent carries a skill of its own that its spec does not list.",
+  "error": "agents/example-agent/skills/report-format is a skill the agent does not list"
+}

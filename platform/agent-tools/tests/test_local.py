@@ -24,7 +24,7 @@ from zetra_agents import cli, layout, local, local_step
 
 AGENT_CODE = '''
 from agent_runtime.report import report_tool
-from agent_runtime.tools import Tool
+from agent_runtime.tools import toolset
 
 
 def create_agent(ctx) -> dict:
@@ -81,27 +81,35 @@ def create_agent(ctx) -> dict:
 
     return {
         "tools": [
-            Tool(list_pods, "remote_read"),
-            Tool(list_events, "remote_read"),
-            Tool(read_secret, "remote_read"),
-            Tool(poke, "workspace_write"),
-            Tool(bail, "workspace_write"),
-            Tool(forge, "workspace_write"),
-            Tool(nap, "workspace_write"),
-            report_tool(ctx.workspace),
+            *toolset("cluster", "remote_read", [list_pods, list_events, read_secret], timeout_seconds=30),
+            *toolset("probe", "workspace_write", [poke, bail, forge, nap], timeout_seconds=200),
+            report_tool(ctx.workspace, toolset="report", timeout_seconds=10),
         ]
     }
 '''
+CLUSTER = {"effect": "remote_read", "toolset": "cluster", "timeout_seconds": 30}
+PROBE = {"effect": "workspace_write", "toolset": "probe", "timeout_seconds": 200}
 TOOLS = [
-    {"name": "list_pods", "effect": "remote_read"},
-    {"name": "list_events", "effect": "remote_read"},
-    {"name": "read_secret", "effect": "remote_read"},
-    {"name": "poke", "effect": "workspace_write"},
-    {"name": "bail", "effect": "workspace_write"},
-    {"name": "forge", "effect": "workspace_write"},
-    {"name": "nap", "effect": "workspace_write"},
-    {"name": "write_report", "effect": "workspace_write"},
+    {"name": "list_pods", **CLUSTER},
+    {"name": "list_events", **CLUSTER},
+    {"name": "read_secret", **CLUSTER},
+    {"name": "poke", **PROBE},
+    {"name": "bail", **PROBE},
+    {"name": "forge", **PROBE},
+    {"name": "nap", **PROBE},
+    {
+        "name": "write_report",
+        "effect": "workspace_write",
+        "toolset": "report",
+        "timeout_seconds": 10,
+    },
 ]
+METADATA = {
+    "contract_version": 1,
+    "execution_class": "durable",
+    "governance_tier": "low",
+    "data_classification": "internal",
+}
 REPORT = {"call": "write_report", "arguments": {"content": "Two pods, both running."}}
 # What the driver prints for a session's second boundary when it is the last.
 RESULT = {
@@ -128,19 +136,22 @@ SCENARIO = {
 def agent(tmp_path):
     root = tmp_path / "repo" / "agents" / "probe"
     (root / "src" / "probe_agent" / "instructions").mkdir(parents=True)
+    (root / "src" / "probe_agent" / "tools").mkdir()
+    (root / "src" / "probe_agent" / "tools" / "__init__.py").write_text("")
     (root / "deploy").mkdir()
     (root / "scenarios").mkdir()
     (root / "pyproject.toml").write_text('[project]\nname = "zetra-agent-probe"\n')
     (root / "src" / "probe_agent" / "__init__.py").write_text("")
-    (root / "src" / "probe_agent" / "agent.py").write_text(AGENT_CODE)
+    (root / "src" / "probe_agent" / "factory.py").write_text(AGENT_CODE)
     (root / "src" / "probe_agent" / "instructions" / "base.md").write_text("Probe.\n")
     (root / "agent.yaml").write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "name": "probe",
-                "entrypoint": "probe_agent.agent:create_agent",
+                "entrypoint": "probe_agent.factory:create_agent",
                 "instructions": "probe_agent/instructions/base.md",
+                "metadata": METADATA,
                 "model": {"backend": "llm-main", "name": "platform-model", "max_tokens": 64},
                 "tools": TOOLS,
             },
@@ -208,7 +219,7 @@ def test_a_scripted_session_runs_every_boundary_through_the_sdk_driver(agent, tm
     assert document["tools"] == ["list_pods", "write_report"]
     assert document["model"] == "scripted" and document["mcp"]["ok"] == 1
     assert "exercised only on the platform" in document["note"]
-    assert (result.directory / "app" / "probe_agent" / "agent.py").is_file()
+    assert (result.directory / "app" / "probe_agent" / "factory.py").is_file()
     assert not list((result.directory / "app").rglob("__pycache__"))
 
 

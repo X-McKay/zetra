@@ -1,0 +1,4 @@
+{
+  "rule": "the spec names an output type and the agent has no types module.",
+  "error": "src/example_agent/types.py is missing"
+}

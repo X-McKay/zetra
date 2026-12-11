@@ -1,0 +1,20 @@
+# Invalid: a schema 2 agent has no factory module.
+schema_version: 2
+name: example-agent
+entrypoint: example_agent.factory:create_agent
+instructions: example_agent/instructions/base.md
+metadata:
+  contract_version: 1
+  execution_class: durable
+  governance_tier: low
+  data_classification: internal
+model:
+  backend: llm-main
+  name: example-model
+  max_tokens: 1024
+  temperature: 0
+tools:
+  - name: write_report
+    effect: workspace_write
+    toolset: report
+    timeout_seconds: 10

@@ -1,0 +1,4 @@
+{
+  "rule": "the instructions of a schema 2 agent are not under its instructions directory.",
+  "error": "instructions must be a file under example_agent/instructions/"
+}

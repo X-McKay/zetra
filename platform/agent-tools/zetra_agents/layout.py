@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from zetra_agents import declaration, schema, skills, suite
+from zetra_agents import declaration, schema, skills, structure, suite
 
 FORBIDDEN_IMPORTS = {"httpx", "requests", "urllib", "socket", "aiohttp", "subprocess"}
 NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
@@ -51,6 +51,20 @@ FIXTURES = {
     "conformance-protocol",
     "conformance-transport",
 }
+# The agents that may stay at spec schema 1: the conformance fixtures and the rehearsal
+# agents, which test the platform and whose manifests are hashed into the releases its
+# qualification pinned. Every other agent with code is written to schema 2
+# (`structure`). The set names what existed when schema 2 arrived; nothing is added to it.
+SCHEMA_ONE = frozenset(
+    FIXTURES
+    | {
+        "conformance",
+        "conformance-b",
+        "alias-rehearsal-fail",
+        "alias-rehearsal-pass",
+        "skill-rehearsal",
+    }
+)
 VERIFY_IMAGE = "verify_image.py"
 # The effects a tool the author writes may declare, the whole vocabulary, and the tool names
 # the runtime keeps for skills: `AUTHOR_EFFECTS`, `EFFECTS` and `RESERVED_NAMES` of
@@ -429,6 +443,14 @@ def check(agent: AgentDir) -> list[str]:
         if model["name"] not in models.get(model["backend"], set()):
             problems.append(f"{agent.name}: manifest model is not granted by the Agent")
     problems += _tool_problems(agent.name, manifest.get("tools") or [])
+    if structure.is_current(manifest):
+        problems += structure.problems(agent, manifest)
+    elif agent.src.is_dir() and agent.name not in SCHEMA_ONE:
+        problems.append(
+            f"{agent.name}: agent.yaml is not written to spec schema {structure.SCHEMA} "
+            f"(schema_version: {structure.SCHEMA}), which every agent with code is held to; "
+            f"see {structure.DOCUMENT}"
+        )
     problems += _grant_problems(agent.name, cr["spec"])
     problems += skills.problems(agent, manifest)
     if agent.src.is_dir() and agent.package_dir() is None:

@@ -1,8 +1,13 @@
 # Invalid: src/ holds a file beside the package, which would be copied to /app and shadow site-packages.
-schema_version: 1
+schema_version: 2
 name: example-agent
-entrypoint: example_agent.agent:create_agent
+entrypoint: example_agent.factory:create_agent
 instructions: example_agent/instructions/base.md
+metadata:
+  contract_version: 1
+  execution_class: durable
+  governance_tier: low
+  data_classification: internal
 model:
   backend: llm-main
   name: example-model
@@ -11,3 +16,5 @@ model:
 tools:
   - name: write_report
     effect: workspace_write
+    toolset: report
+    timeout_seconds: 10

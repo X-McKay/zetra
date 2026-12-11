@@ -1,0 +1,4 @@
+{
+  "rule": "a schema 2 agent builds its tools in the factory and has no tools package.",
+  "error": "src/example_agent/tools/ is not a package"
+}

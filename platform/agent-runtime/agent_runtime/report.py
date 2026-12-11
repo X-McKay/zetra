@@ -102,6 +102,8 @@ def report_tool(
     max_words: int = 150,
     max_bytes: int = 8_000,
     description: str | None = None,
+    toolset: str | None = None,
+    timeout_seconds: int | None = None,
 ) -> Tool:
     """The `write_report` tool: a bounded narrative written to `report.md` in the workspace.
 
@@ -109,7 +111,8 @@ def report_tool(
     narrative may not name evidence paths itself, and the exact links are appended, so the
     model cannot cite a file that was never written. Refusals are returned to the model as
     `{"error": ...}` so it can correct itself; `description` replaces the tool description
-    the model sees.
+    the model sees. `toolset` and `timeout_seconds` are the tool's policy, which an agent
+    on spec schema 2 states here and in `agent.yaml`.
     """
     workspace = pathlib.Path(workspace)
     noun = "narrative" if evidence is not None else "report"
@@ -140,4 +143,4 @@ def report_tool(
         if evidence is not None
         else f"Write the report; at most {max_words} words of plain text."
     )
-    return Tool(write_report, "workspace_write")
+    return Tool(write_report, "workspace_write", toolset, timeout_seconds)

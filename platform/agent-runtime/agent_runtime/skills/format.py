@@ -332,10 +332,32 @@ def read_lock(path: pathlib.Path) -> dict[str, dict[str, Any]]:
     return entries
 
 
-def lock_problems(names: list[str], skills_dir: pathlib.Path, lock: pathlib.Path) -> list[str]:
+def locate(
+    name: str, skills_dir: pathlib.Path, private: pathlib.Path | None = None
+) -> pathlib.Path:
+    """The directory of a listed skill: the agent's own `skills/<name>/` when it has one,
+    else the repository's shared `skills/<name>/`. A name that is both is refused, since
+    which one the agent meant would rest on the order they are searched."""
+    shared = pathlib.Path(skills_dir) / name
+    if private is None:
+        return shared
+    own = pathlib.Path(private) / name
+    if own.is_dir() and shared.is_dir():
+        raise SkillError(f"skill {name} is both the agent's own and a shared skill; rename one")
+    return own if own.is_dir() else shared
+
+
+def lock_problems(
+    names: list[str],
+    skills_dir: pathlib.Path,
+    lock: pathlib.Path,
+    *,
+    private: pathlib.Path | None = None,
+) -> list[str]:
     """Why the lock does not pin exactly these skills as they are on disk. [] when it does.
 
     `names` is the agent's `skills:` list. With no skills listed there must be no lock.
+    `private` is the agent's own skills directory, looked in before `skills_dir`.
     """
     lock = pathlib.Path(lock)
     if not names:
@@ -344,7 +366,7 @@ def lock_problems(names: list[str], skills_dir: pathlib.Path, lock: pathlib.Path
         return [f"{lock.name} is missing"]
     try:
         entries = read_lock(lock)
-        skills = [read(pathlib.Path(skills_dir) / name) for name in names]
+        skills = [read(locate(name, skills_dir, private)) for name in names]
     except SkillError as exc:
         return [str(exc)]
     problems = [

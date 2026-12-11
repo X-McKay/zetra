@@ -51,7 +51,7 @@ def check(agent, capsys):
 
 
 def module(agent):
-    return agent.package_dir() / "agent.py"
+    return agent.package_dir() / "factory.py"
 
 
 def test_the_model_free_scaffold_declares_no_model_and_passes_check(free, capsys):
@@ -80,8 +80,8 @@ def test_check_refuses_a_decide_beside_a_model(backed, capsys):
     path = module(backed)
     path.write_text(
         path.read_text().replace(
-            'return {"tools": [report_tool(ctx.workspace)]}',
-            'return {"tools": [report_tool(ctx.workspace)], "decide": lambda t, r: None}',
+            'return {"tools": [*report.tools(ctx)]}',
+            'return {"tools": [*report.tools(ctx)], "decide": lambda t, r: None}',
         )
     )
     assert "decide" in path.read_text()
@@ -102,7 +102,7 @@ def test_check_reads_no_decide_from_an_agent_without_code(backed, capsys):
 def test_a_fixture_is_not_read_for_its_decide(free):
     copy = free.repo / "agents" / "conformance-checkpoint"
     shutil.copytree(free.root, copy)
-    path = copy / "src" / AGENT.replace("-", "_") / "agent.py"
+    path = copy / "src" / AGENT.replace("-", "_") / "factory.py"
     path.write_text(path.read_text().replace('"decide": decide', '"x": 1'))
     assert cli.code_problems(free) == []  # sanity: the model-free scaffold itself is fine
     assert manifest_tools.decide_problems(layout.AgentDir(copy)) != []
@@ -300,7 +300,7 @@ def test_unimportable_code_is_not_a_decide_problem_for_a_model_backed_agent(back
 def test_a_fixture_whose_code_cannot_be_read_stays_exempt(free):
     copy = free.repo / "agents" / "conformance-checkpoint"
     shutil.copytree(free.root, copy)
-    (copy / "src" / AGENT.replace("-", "_") / "agent.py").write_text("raise RuntimeError('x')\n")
+    (copy / "src" / AGENT.replace("-", "_") / "factory.py").write_text("raise RuntimeError('x')\n")
     assert cli.code_problems(layout.AgentDir(copy)) == []
 
 

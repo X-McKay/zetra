@@ -1,0 +1,4 @@
+{
+  "rule": "a schema 2 agent has no factory module.",
+  "error": "src/example_agent/factory.py is missing"
+}

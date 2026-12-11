@@ -1,0 +1,8 @@
+{
+  "rule": "a tool's timeout is longer than a boundary may run.",
+  "error": [
+    "tools[0] states no timeout_seconds (a whole number from 1 to 270)",
+    "`zetra-agents render`"
+  ],
+  "problems": 2
+}

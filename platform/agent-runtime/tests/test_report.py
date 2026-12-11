@@ -126,3 +126,13 @@ async def test_report_refuses_evidence_it_cannot_verify(tmp_path):
 def test_the_description_can_be_replaced(tmp_path):
     tool = report_tool(tmp_path, description="Write the incident summary.")
     assert step.schema(tool)["function"]["description"] == "Write the incident summary."
+
+
+def test_the_report_tool_states_the_policy_it_is_given(tmp_path):
+    assert report_tool(tmp_path).policy() == {"name": "write_report", "effect": "workspace_write"}
+    assert report_tool(tmp_path, toolset="reporting", timeout_seconds=10).policy() == {
+        "name": "write_report",
+        "effect": "workspace_write",
+        "toolset": "reporting",
+        "timeout_seconds": 10,
+    }

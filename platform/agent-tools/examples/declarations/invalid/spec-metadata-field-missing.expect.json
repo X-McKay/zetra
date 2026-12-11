@@ -1,0 +1,4 @@
+{
+  "rule": "the governance block does not state a data classification.",
+  "error": "metadata.data_classification must be one of public, internal, confidential, restricted"
+}

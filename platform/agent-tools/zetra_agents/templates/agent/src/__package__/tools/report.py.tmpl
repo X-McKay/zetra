@@ -1,0 +1,16 @@
+"""The report toolset: the one thing this agent writes, a bounded report in its workspace.
+
+Pass the `Evidence` the agent's reading tools record to, and the report is refused until it
+rests on what they read.
+"""
+
+from agent_runtime.context import Context
+from agent_runtime.report import Evidence, report_tool
+from agent_runtime.tools import Tool
+
+TOOLSET = "report"
+TIMEOUT_SECONDS = 10
+
+
+def tools(ctx: Context, evidence: Evidence | None = None) -> list[Tool]:
+    return [report_tool(ctx.workspace, evidence, toolset=TOOLSET, timeout_seconds=TIMEOUT_SECONDS)]

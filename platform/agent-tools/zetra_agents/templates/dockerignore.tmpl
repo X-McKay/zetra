@@ -1,7 +1,7 @@
 # Rendered by `zetra-agents render`; do not edit. Only what an image needs enters the
 # build context: the workspace lock, each member's pyproject, and the chosen agent's
-# manifest, source, skills lock and fixture verifier (selected by the Dockerfile's AGENT
-# argument), and the repository's skills.
+# manifest, source, skills lock, own skills and fixture verifier (selected by the
+# Dockerfile's AGENT argument), and the repository's shared skills.
 *
 !pyproject.toml
 !uv.lock
@@ -10,6 +10,7 @@
 !agents/*/verify_image.py
 !agents/*/skills.lock
 !skills/**
+!agents/*/skills/**
 !agents/*/src/**
 **/__pycache__
 **/.venv

@@ -1,0 +1,4 @@
+{
+  "rule": "the output type is a plain class, which a session cannot be held to.",
+  "error": "agent.yaml output: the output type example_agent.types:Report is not a dataclass"
+}

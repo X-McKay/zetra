@@ -21,11 +21,12 @@ import pathlib
 import re
 import sys
 import time
-import types
 
 import yaml
 
-from agent_runtime import confine
+from agent_runtime import confine, spec
+from agent_runtime import output as typed_output
+from agent_runtime.context import Context
 from agent_runtime.identity import sandbox_dir, state_dir, write_private
 from agent_runtime.skills import launcher
 from agent_runtime.skills import tools as skill_tools
@@ -142,6 +143,8 @@ def build_agent(manifest: dict):
 def load_agent(manifest: dict):
     """`build_agent`, also returning what `create_agent` gave for `decide` (None when it
     gave none), with no opinion on whether the manifest and the code agree about it."""
+    spec.validate(manifest)  # schema 2: a complete Agent Spec, before any agent code runs
+    current = spec.is_current(manifest)
     app = app_dir().resolve()
     module, _, factory = manifest["entrypoint"].partition(":")
     path = (app / manifest["instructions"]).resolve()
@@ -157,8 +160,12 @@ def load_agent(manifest: dict):
 
     if str(app) not in sys.path:
         sys.path.insert(1, str(app))
-    ctx = types.SimpleNamespace(
-        workspace=sandbox_dir() / "workspace", instructions=instructions, mcp=call_tool
+    ctx = Context(
+        workspace=sandbox_dir() / "workspace",
+        instructions=instructions,
+        mcp=call_tool,
+        name=str(manifest.get("name") or ""),
+        metadata=spec.metadata(manifest),
     )
     agent = getattr(importlib.import_module(module), factory)(ctx)
     listed = agent["tools"]
@@ -167,6 +174,15 @@ def load_agent(manifest: dict):
     tools = {t.fn.__name__: t for t in listed}
     if len(tools) != len(listed) or {n: t.effect for n, t in tools.items()} != declared:
         raise ValueError("the image's tools do not match its manifest")
+    if current:
+        # The whole policy, not the effect alone: the manifest is what the release pins and
+        # a reviewer reads, so the code may not run a tool under another toolset or timeout.
+        stated = {t["name"]: {k: v for k, v in t.items() if k != "name"} for t in manifest["tools"]}
+        for name, tool in tools.items():
+            if {k: v for k, v in tool.policy().items() if k != "name"} != stated[name]:
+                raise ValueError(f"the policy of the tool {name} does not match its manifest")
+        if manifest.get("output") is not None:
+            typed_output.resolve(manifest["output"])
     decide = agent.get("decide")
     return instructions, tools, decide
 
@@ -238,6 +254,25 @@ def emit(out: dict, rc: int):
     sys.exit(rc)
 
 
+class ToolTimeout(Exception):
+    """A tool ran past the `timeout_seconds` of its policy and was cancelled."""
+
+
+async def call_within(tool: Tool, args: dict):
+    """Call the tool, cancelled at its policy's timeout. A tool that states none runs for as
+    long as its boundary does. Cancellation reaches a tool where it awaits, so one that
+    blocks without awaiting is still ended by the boundary's own deadline."""
+    if tool.timeout_seconds is None:
+        return await tool.fn(**args)
+    try:
+        async with asyncio.timeout(tool.timeout_seconds) as scope:
+            return await tool.fn(**args)
+    except TimeoutError:
+        if scope.expired():
+            raise ToolTimeout from None
+        raise  # the tool's own timeout, which is its own error
+
+
 def run_tool(call: dict, tools: dict) -> tuple[str, object, int]:
     from agent_runtime.gateway import BudgetExhausted, PolicyDenied
 
@@ -252,7 +287,9 @@ def run_tool(call: dict, tools: dict) -> tuple[str, object, int]:
     if name not in tools or not isinstance(args, dict):
         return name, {"error": "unknown tool or bad arguments"}, 3
     try:
-        return name, asyncio.run(tools[name].fn(**args)), 0
+        return name, asyncio.run(call_within(tools[name], args)), 0
+    except ToolTimeout:  # the tool's own policy: data for the model, which may try again
+        return name, {"error": "timeout"}, 0
     except launcher.LauncherFailure:  # a script's processes may remain: the sandbox is replaced
         return name, {"error": "launcher_failure"}, 6
     except BudgetExhausted:
@@ -528,6 +565,13 @@ def main() -> None:
         rc = run_decide(state, req["task"], tools, decide, out)
     else:
         rc = run_model(state, manifest, tools, out)
+
+    if rc == 2 and spec.is_current(manifest) and manifest.get("output") is not None:
+        # A session that declares a typed output completes only with a valid one.
+        problem = typed_output.completion_problem(sandbox_dir() / "workspace", manifest["output"])
+        if problem is not None:
+            out["summary"] = f"agent error: the session ended without its output: {problem}"
+            rc = 3
 
     state["next"] = n + 1
     write_private(state_file, json.dumps(state))  # atomic: a crash leaves the previous state

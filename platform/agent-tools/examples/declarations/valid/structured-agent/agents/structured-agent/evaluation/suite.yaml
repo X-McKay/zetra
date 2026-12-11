@@ -1,0 +1,9 @@
+schema_version: 1
+timeout_seconds: 600
+acceptance:
+  min_passed: all
+cases:
+  - id: notes-summary
+    task: Summarise the notes.
+    expect:
+      report_contains: ["notes"]

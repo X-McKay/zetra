@@ -1,0 +1,4 @@
+{
+  "rule": "the entrypoint of a schema 2 agent is not its factory module.",
+  "error": "entrypoint must be example_agent.factory:create_agent"
+}

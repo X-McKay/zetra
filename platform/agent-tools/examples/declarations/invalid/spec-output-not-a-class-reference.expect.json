@@ -1,0 +1,4 @@
+{
+  "rule": "the output is not written as module:Class.",
+  "error": "agent.yaml output must name a class as module:Class"
+}

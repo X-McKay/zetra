@@ -1,0 +1,24 @@
+# Written by `zetra-agents render` from agent.yaml; not edited by hand.
+apiVersion: agentplatform.io/v1alpha1
+kind: Agent
+metadata:
+  name: structured-agent
+  namespace: tenant-example
+spec:
+  owner: dev@example.com
+  description: Summarises the notes in its workspace.
+  identity:
+    mode: agent
+  capabilities:
+    models:
+    - backend: llm-main
+      models:
+      - main
+      budget:
+        tokensPerDay: 1000000
+        tokensPerSession: 200000
+    mcp: []
+  runtime:
+    cpu: '1'
+    memory: 2Gi
+    ttlSeconds: 900

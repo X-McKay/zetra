@@ -1,0 +1,8 @@
+{
+  "rule": "a tool of a schema 2 spec states no timeout.",
+  "error": [
+    "tools[0] states no timeout_seconds",
+    "written to agent.yaml by `zetra-agents render`"
+  ],
+  "problems": 2
+}

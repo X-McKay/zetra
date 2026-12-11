@@ -1,0 +1,8 @@
+{
+  "rule": "a tool of a schema 2 spec belongs to no toolset.",
+  "error": [
+    "tools[0] states no toolset",
+    "written to agent.yaml by `zetra-agents render`"
+  ],
+  "problems": 2
+}
