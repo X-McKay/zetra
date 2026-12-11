@@ -1,0 +1,4 @@
+{
+  "rule": "the output type is not a class of the agent's types module.",
+  "error": "output must name a class of example_agent.types"
+}

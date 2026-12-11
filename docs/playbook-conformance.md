@@ -25,6 +25,7 @@ and the limitations that remain before production deployment.
 | External actions and MCP | Reviewed `remote_read` tools admitted; writes excluded | Native provider policy and backend authorization are deployment-owned; writes require idempotency and reconciliation |
 | Multi-agent execution | Not admitted | Requires a separately admitted execution design |
 | Agent Runtime Platform | [Kata, gateway, policy service and runner](platform.md) built alongside OpenShell | Unit and integration tests only; no cluster qualification yet |
+| Platform agent structure | [Spec schema 2](agent-structure.md): governance block, a toolset and a timeout for every tool, optional typed output, skills of the agent; refused by the SDK at build and by `zetra-agents check` | No risk-assessment reference; `human_governed` refused; governance tier and data classification are pinned by the release and read by nothing else; the typed output is not returned to the caller; unit tests only |
 
 A future AgentGateway should attach through the existing tool dispatcher rather
 than adding an execution engine. It must enforce receiver-scoped capabilities and
@@ -1291,3 +1292,20 @@ operator credentials and artifact access remain deployment-owned prerequisites.
 ### Bounded operator resume/report integration
 
 The reviewed normal-session CLI was exercised in an existing authorized runner context against an already-completed db-admin execution. Exact-run/history binding and completed cleanup passed; exported report bytes matched the previously verified report hash, with private output permissions. Submission and cancellation were guarded off and remained zero. The test used reviewed operator source in an ephemeral interpreter; no runtime image or deployment changed. Live evidence covers resume/report only; fresh-submission, interruption, timeout and malformed-archive boundaries are covered by offline regressions. Broader platform qualifications remain paused.
+
+## Platform agent structure (2026-12-11)
+
+Platform agents did not follow the playbook's reference architecture: one module held the
+factory, the tools and the procedure, the manifest stated names and effects only, and no
+agent had a skill of its own. [Agent structure](agent-structure.md) now states where each
+part of that architecture lives, and spec schema 2 makes the layout and the governance
+fields a build and check failure rather than a convention. Schema 1 manifests are read
+exactly as before, and the conformance fixtures stay on it.
+
+Deviations from the playbook, each deliberate: tools are a flat list with a `toolset` on
+each entry rather than nested toolsets; there is no retry-safety field because remote
+writes are not offered; `human_governed` is refused because nothing holds an action for a
+person's approval; the owner and the budget are checked on the Agent resource, not in the
+image; the capability manifest is the `AgentRelease`; the evaluation suite stays at
+`evaluation/suite.yaml`. Evidence is local: the SDK and tooling unit tests and the
+declaration corpus. No schema 2 agent has run a session on a cluster.

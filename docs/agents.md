@@ -26,9 +26,9 @@ my-agent/
 ├── AGENTS.md, README.md, .gitignore seeded once, then yours
 └── agents/my-agent/
     ├── pyproject.toml               this agent's dependencies (a workspace member)
-    ├── agent.yaml                   the image manifest (spec 11.7), /app/agent.yaml
+    ├── agent.yaml                   the Agent Spec and image manifest (spec 11.7), /app/agent.yaml
     ├── deploy/agent.yaml            the Agent resource (spec 6.1) the security review approves
-    ├── src/my_agent/                create_agent(ctx) and instructions/base.md
+    ├── src/my_agent/                factory.py (create_agent), tools/ and instructions/base.md
     ├── tests/                       the agent as its image builds it, and the smoke session
     └── scenarios/smoke.yaml         a scripted session for `just run`
 ```
@@ -40,6 +40,7 @@ sandbox SDK in the images, the tooling and the contracts the Registry Controller
 lock whose zetra entries are not the pinned commit, and on a member that overrides a
 source; change the templates in zetra instead. `zetra-agents check` requires
 `agent.yaml` and `deploy/agent.yaml` to agree (the model is granted, names match),
+holds an agent with code to [the structure](agent-structure.md) and its spec to schema 2,
 holds `deploy/agent.yaml` to the Agent CRD's schema,
 compiles each release policy (only `remote_read` grants), refuses network and process
 imports and stray files in agent packages, and admits the fixture image target only for
@@ -47,8 +48,19 @@ the conformance fixtures it lists.
 
 ### Writing an agent
 
-`create_agent(ctx)` receives `ctx.workspace`, `ctx.instructions` and `ctx.mcp`, and
-returns `{"tools": [Tool(fn, effect), ...]}` with effects `workspace_read`,
+An agent keeps its parts apart, each where a reader expects it: the spec in `agent.yaml`,
+`create_agent` in `factory.py`, the tools under `tools/` with one module for each toolset,
+the role in `instructions/`, and skills of its own in `agents/<name>/skills/`.
+[Agent structure](agent-structure.md) is the reference for that layout, for what the spec
+must state (`schema_version: 2`: the governance block, a toolset and a timeout for every
+tool, an optional typed output) and for where each part of the playbook's reference
+architecture lives. `zetra-agents check` holds every agent with code to it.
+
+`create_agent(ctx)` in `factory.py` receives a `Context` (`ctx.workspace`,
+`ctx.instructions`, `ctx.mcp`, `ctx.name` and `ctx.metadata`) and returns
+`{"tools": [...]}`, assembled from the toolset modules. A tool is
+`Tool(fn, effect, toolset, timeout_seconds)`, or several at once with
+`toolset(name, effect, [fn, ...], timeout_seconds=...)`, with effects `workspace_read`,
 `workspace_write` and `remote_read`; every remote read goes through `ctx.mcp` to a
 backend and tool granted in `deploy/agent.yaml`. The Session Runner drives one boundary
 per `agent_runtime.step`; the report is `workspace/report.md`, at most 16000 bytes.
@@ -56,9 +68,9 @@ per `agent_runtime.step`; the report is `workspace/report.md`, at most 16000 byt
 A tool is declared once, in the code. `just render` reads the list from `create_agent`
 and writes the `tools:` block of `agent.yaml`; `render --check` (in `just check` and CI)
 names any difference. Only that block is replaced (comments inside it go with it;
-everything outside it, line endings included, is kept), and only when a name or effect
-changed, because the manifest's bytes are hashed into every release. `tools:` must be a
-plain key at the left margin. The grants in
+everything outside it, line endings included, is kept), and only when a name or a part of
+a tool's policy changed, because the manifest's bytes are hashed into every release.
+`tools:` must be a plain key at the left margin. The grants in
 `deploy/agent.yaml` are not derived: they are the capabilities a security review
 approves, so they stay written by a person. The conformance fixtures are not derived
 either; their own image build holds them to their manifests.
@@ -76,7 +88,8 @@ corpus in [`platform/agent-tools/examples/declarations/`](../platform/agent-tool
 `valid/` holds declarations `zetra-agents check` accepts (a minimal model-backed agent,
 one with tool-backend grants, one that acts on a person's behalf, one that does so only
 when there is a person and otherwise acts as itself, one whose session budget is above
-the daily one, one whose files end with a `---` line), and `invalid/` holds
+the daily one, one whose files end with a `---` line, one with code laid out as
+[the structure](agent-structure.md) has it), and `invalid/` holds
 one example per refusal, each breaking exactly one rule and named for it, beside a
 `<name>.expect.json` giving the error it must produce. One test
 (`platform/agent-tools/tests/test_declaration_examples.py`) runs every example through
@@ -249,17 +262,19 @@ The agent declares `model: null` in `agent.yaml` and `models: []` under
 tools:
 
 ```python
-from agent_runtime.report import report_tool
+from agent_runtime.context import Context
 from agent_runtime.tools import Done, ToolCall
 
+from my_agent.tools import report
 
-def create_agent(ctx) -> dict:
+
+def create_agent(ctx: Context) -> dict:
     def decide(task, results):
         if not results:
             return ToolCall("write_report", {"content": "Nothing to report."})
         return Done("Report ready.")
 
-    return {"tools": [report_tool(ctx.workspace)], "decide": decide}
+    return {"tools": [*report.tools(ctx)], "decide": decide}
 ```
 
 At each boundary where a model-backed agent would call the model, the SDK calls

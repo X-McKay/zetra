@@ -1,0 +1,34 @@
+# Valid: every part of the structure. A typed output, two toolsets, and a skill of the agent's own beside its source.
+schema_version: 2
+name: structured-agent
+entrypoint: structured_agent.factory:create_agent
+instructions: structured_agent/instructions/base.md
+output: structured_agent.types:Summary
+metadata:
+  contract_version: 1
+  execution_class: durable
+  governance_tier: low
+  data_classification: internal
+model:
+  backend: llm-main
+  name: main
+  max_tokens: 1024
+  temperature: 0
+tools:
+  - name: read_notes
+    effect: workspace_read
+    toolset: notes
+    timeout_seconds: 5
+  - name: write_summary
+    effect: workspace_write
+    toolset: summary
+    timeout_seconds: 10
+skills:
+  - summarise-notes
+requires:
+  owner: dev@example.com
+  description: Summarises the notes in its workspace.
+  tenant: tenant-example
+  identity: {mode: agent}
+  budget: {tokensPerDay: 1000000, tokensPerSession: 200000}
+  runtime: {cpu: "1", memory: 2Gi, ttlSeconds: 900}

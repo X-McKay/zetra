@@ -5,7 +5,9 @@
     python -m agent_runtime.skills.image verify --app /app
 
 `stage` runs where the repository is: it fails when the lock is stale and otherwise writes
-the listed skills and the lock under `<dir>`, laid out as the app directory keeps them.
+the listed skills and the lock under `<dir>`, laid out as the app directory keeps them. A
+listed skill is the agent's own (`agents/<name>/skills/<skill>/`) when it has one of that
+name, else the repository's; in the image there is one `skills/` and no difference.
 `verify` runs in the finished image: the lock pins what is there, and every interpreter a
 skill names is found. Each prints one line per problem and exits 1 when there is one.
 """
@@ -22,7 +24,8 @@ import yaml
 from agent_runtime.skills import format as fmt
 from agent_runtime.skills import launcher
 
-SKILLS_DIR = "skills"  # under the app directory, and at the root of an agent repository
+# Under the app directory, at the root of an agent repository, and in an agent's directory.
+SKILLS_DIR = "skills"
 MANIFEST = "agent.yaml"
 
 
@@ -43,7 +46,9 @@ def stage(agent_dir: Path, skills_dir: Path, out: Path) -> list[str]:
         names = _listed(agent_dir)
     except fmt.SkillError as exc:
         return [str(exc)]
-    problems = fmt.lock_problems(names, skills_dir, agent_dir / fmt.LOCK)
+    own = agent_dir / SKILLS_DIR
+    private = own if own.is_dir() else None
+    problems = fmt.lock_problems(names, skills_dir, agent_dir / fmt.LOCK, private=private)
     if problems:
         return problems
     target = out / SKILLS_DIR
@@ -51,7 +56,7 @@ def stage(agent_dir: Path, skills_dir: Path, out: Path) -> list[str]:
         return [f"{target} is not empty"]
     target.mkdir(parents=True, exist_ok=True)
     for name in names:
-        for relative, source in fmt.files(skills_dir / name):
+        for relative, source in fmt.files(fmt.locate(name, skills_dir, private)):
             copy = target / name / relative
             copy.parent.mkdir(parents=True, exist_ok=True)
             copy.write_bytes(source.read_bytes())

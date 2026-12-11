@@ -1,0 +1,34 @@
+"""@@DESCRIPTION@@
+
+`create_agent` puts the agent together and holds no logic of its own. The tools live in
+`tools/`, one module for each toolset, and the role and its limits in `instructions/`. The
+agent starts with the toolset most agents end with, a bounded report written to the
+workspace (`tools/report.py`).
+
+A tool is an async function with a docstring (the description the model sees) and string
+arguments. A toolset gives its tools one effect and one timeout. One that reads outside the
+sandbox calls `ctx.mcp` and nothing else, is declared `remote_read`, and needs the MCP tool
+it calls granted in deploy/agent.yaml under capabilities.mcp. As `tools/cluster.py`:
+
+    def tools(ctx: Context, evidence: Evidence) -> list[Tool]:
+        async def list_pods() -> dict:
+            '''List the pods in the demonstration namespace.'''
+            result = await ctx.mcp("kubernetes", "pods_list_in_namespace", {"namespace": "demo"})
+            return evidence.record("pods", {"tool": result["tool"], "text": result["text"]})
+
+        return toolset("cluster", "remote_read", [list_pods], timeout_seconds=30)
+
+and here, with `evidence = Evidence(ctx.workspace)`:
+
+    return {"tools": [*cluster.tools(ctx, evidence), *report.tools(ctx, evidence)]}
+
+After changing the tools, `just render` rewrites the `tools:` list in agent.yaml.
+"""
+
+from agent_runtime.context import Context
+
+from @@PACKAGE@@.tools import report
+
+
+def create_agent(ctx: Context) -> dict:
+    return {"tools": [*report.tools(ctx)]}

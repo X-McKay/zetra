@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "digest": "sha256:620515c9dbbcb21ca002aae9973ef776dd1c3e976da56fcad34197af60f9da7c",
+      "name": "summarise-notes",
+      "version": "1.0.0"
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 """What `check` holds for an agent that lists skills, and the lock `render` writes
 (sections 4 and 6 of `platform/registry/contract/skills.md`).
 
-Skill files are read only through `agent_runtime.skills.format`, the one reader; this module
-decides what is a problem and how it is worded. The reader is in the SDK, which this package
+A listed skill is the agent's own (`agents/<name>/skills/<skill>/`) or a shared one
+(`skills/<skill>/`), never both. Skill files are read only through
+`agent_runtime.skills.format`, the one reader; this module decides what is a problem and
+how it is worded. The reader is in the SDK, which this package
 does not depend on, so it is imported when a skill is first read: an agent that lists no
 skill is checked and rendered without the SDK, which is how `zetra init` runs.
 """
@@ -14,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import skills_ref
 
-from zetra_agents import declaration
+from zetra_agents import declaration, structure
 
 if TYPE_CHECKING:
     from zetra_agents.layout import AgentDir
@@ -49,6 +51,18 @@ def skills_dir(agent: AgentDir) -> Path:
     return agent.repo / SKILLS_DIR
 
 
+def own_dir(agent: AgentDir) -> Path | None:
+    """The agent's own skills directory, when it has one."""
+    path = agent.root / SKILLS_DIR
+    return path if path.is_dir() else None
+
+
+def directory(agent: AgentDir, name: str) -> Path:
+    """Where a listed skill is: the agent's own when it has one of that name, else the
+    shared one. Raises `fmt.SkillError` for a name that is both."""
+    return fmt.locate(name, skills_dir(agent), own_dir(agent))
+
+
 def lock_path(agent: AgentDir) -> Path:
     return agent.root / LOCK
 
@@ -64,7 +78,7 @@ def listed(agent: AgentDir) -> list[str]:
 
 def read_all(agent: AgentDir, names: list[str]) -> list[fmt.Skill]:
     """Each listed skill as `format.read` reads it. Raises `fmt.SkillError`."""
-    return [fmt.read(skills_dir(agent) / name) for name in names]
+    return [fmt.read(directory(agent, name)) for name in names]
 
 
 def lock_text(agent: AgentDir) -> str | None:
@@ -97,7 +111,7 @@ def lock_differences(agent: AgentDir) -> list[str]:
     names = listed(agent)
     if not names and not lock_path(agent).exists():
         return []
-    found = fmt.lock_problems(names, skills_dir(agent), lock_path(agent))
+    found = fmt.lock_problems(names, skills_dir(agent), lock_path(agent), private=own_dir(agent))
     return [f"{p}; run `{COMMAND}`" for p in found]
 
 
@@ -165,10 +179,37 @@ def _tool_problems(name: str, skill: fmt.Skill, have: dict[str, set[str]]) -> li
     return ["\n".join([head, *lines])]
 
 
+def _unlisted(agent: AgentDir, names: list[str]) -> list[str]:
+    """A skill directory of the agent's own that `agent.yaml` does not list: it would be
+    reviewed as the agent's and never reach its image."""
+    own = own_dir(agent)
+    return [
+        f"{agent.name}: agents/{agent.name}/{SKILLS_DIR}/{entry.name} is a skill the agent "
+        "does not list; add it under skills in agent.yaml or remove the directory"
+        for entry in (sorted(own.iterdir()) if own is not None else [])
+        if entry.is_dir() and entry.name != "__pycache__" and entry.name not in names
+    ]
+
+
+def _governance_problems(directory: Path) -> list[str]:
+    """What the skill of a schema 2 agent states about itself: its owner and its version."""
+    meta, _ = fmt.front_matter(directory)
+    block = meta.get("metadata")
+    block = block if isinstance(block, dict) else {}
+    found = []
+    owner = block.get("owner")
+    if not isinstance(owner, str) or not owner.strip():
+        found.append(f"{fmt.SKILL_FILE} states no metadata.owner")
+    version = block.get("version")
+    if not isinstance(version, str) or not structure.SEMVER.match(version):
+        found.append(f"{fmt.SKILL_FILE} states no metadata.version as a semantic version (1.2.3)")
+    return found
+
+
 def problems(agent: AgentDir, manifest: dict[str, Any]) -> list[str]:
     """The six rules of section 6, for an agent that lists skills; the agent with none has
-    nothing to answer for here but a lock it should not have, and an effect it should not
-    request."""
+    nothing to answer for here but a lock it should not have, an effect it should not
+    request, and a skill directory of its own that it does not list."""
     name = agent.name
     try:
         names = _names(manifest)
@@ -184,16 +225,26 @@ def problems(agent: AgentDir, manifest: dict[str, Any]) -> list[str]:
             for entry in sorted(agent.src.iterdir() if agent.src.is_dir() else [])
             if entry.name in (SKILLS_DIR, LOCK)
         ]
+    found += _unlisted(agent, names)
     skills: list[fmt.Skill] = []
     for skill_name in names:
-        directory = skills_dir(agent) / skill_name
-        if not directory.is_dir():
-            found.append(f"{name}: skill {skill_name} is not a directory under {SKILLS_DIR}/")
-            continue
-        refused = [f"{name}: skill {skill_name}: {m}" for m in skills_ref.validate(directory)]
         try:
-            skill = fmt.read(directory)
-            size = (directory / fmt.SKILL_FILE).stat().st_size
+            where = directory(agent, skill_name)
+        except fmt.SkillError as exc:
+            found.append(f"{name}: {exc}")
+            continue
+        if not where.is_dir():
+            found.append(
+                f"{name}: skill {skill_name} is not a directory under {SKILLS_DIR}/ or "
+                f"agents/{name}/{SKILLS_DIR}/"
+            )
+            continue
+        refused = [f"{name}: skill {skill_name}: {m}" for m in skills_ref.validate(where)]
+        try:
+            skill = fmt.read(where)
+            size = (where / fmt.SKILL_FILE).stat().st_size
+            if structure.is_current(manifest):
+                refused += [f"{name}: skill {skill_name}: {p}" for p in _governance_problems(where)]
         except (fmt.SkillError, OSError) as exc:
             refused.append(f"{name}: skill {skill_name}: {exc}")
         else:
@@ -225,18 +276,18 @@ def problems(agent: AgentDir, manifest: dict[str, Any]) -> list[str]:
 
 
 def notes(agent: AgentDir, manifest: dict[str, Any]) -> list[str]:
-    """What `check` prints without failing: skills with no sidecar, and `allowed-tools`
-    fronts, which are ignored."""
+    """What `check` prints without failing: skills with no sidecar, `allowed-tools`
+    fronts, which are ignored, and for a schema 2 agent the sections its skills lack."""
     found = []
     try:
         names = _names(manifest)
     except fmt.SkillError:
         return []
     for skill_name in names:
-        directory = skills_dir(agent) / skill_name
         try:
-            skill = fmt.read(directory)
-            meta, _ = fmt.front_matter(directory)
+            where = directory(agent, skill_name)
+            skill = fmt.read(where)
+            meta, body = fmt.front_matter(where)
         except fmt.SkillError:
             continue
         if skill.sidecar is None:
@@ -248,5 +299,11 @@ def notes(agent: AgentDir, manifest: dict[str, Any]) -> list[str]:
             found.append(
                 f"{agent.name}: skill {skill_name} has allowed-tools in {fmt.SKILL_FILE}; "
                 "it is ignored"
+            )
+        missing = structure.missing_sections(body) if structure.is_current(manifest) else []
+        if missing:
+            found.append(
+                f"{agent.name}: skill {skill_name} has no section headed: {'; '.join(missing)} "
+                f"({structure.DOCUMENT})"
             )
     return found

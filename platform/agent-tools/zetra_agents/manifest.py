@@ -1,9 +1,10 @@
 """The manifest's `tools:` list is derived from the code, not written twice.
 
-`create_agent` is where a tool and its effect are declared. `agent.yaml` must list the
-same names and effects, because the manifest is what a release hashes and what the SDK
-holds the image to. `zetra-agents render` writes that list from the code and
-`render --check` fails when they differ, so the list is never typed by hand.
+The code is where a tool and its policy are declared: its effect, and at spec schema 2 its
+toolset and timeout. `agent.yaml` must list the same names and policies, because the
+manifest is what a release hashes and what the SDK holds the image to. `zetra-agents
+render` writes that list from the code and `render --check` fails when they differ, so the
+list is never typed by hand.
 
 Reading the code means importing it: each agent's factory is called once in a separate
 process, in a throwaway copy of the image layout, with an MCP that refuses every call.
@@ -23,31 +24,47 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-from zetra_agents import testing
+from zetra_agents import structure, testing
 from zetra_agents.layout import AgentDir
 
 TOOL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 EFFECT = re.compile(r"^[a-z_]{1,32}$")
 TOOLS_KEY = re.compile(r"tools:(\s|$)")
+TOOLSET = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")  # `agent_runtime.tools.TOOLSET`
+# What a tool's policy holds besides its name, in the order the manifest lists it.
+POLICY = ("effect", "toolset", "timeout_seconds")
 # The SDK's build_agent without the manifest comparison, which is the thing being derived.
+# The governance block is handed over as it is written, not validated: the tool list is
+# read before the manifest states the tools' policies, since reading it is what writes them.
 READER = """
-import importlib, inspect, json, os, pathlib, sys, types
+import importlib, inspect, json, os, pathlib, sys
+from agent_runtime import output as typed_output, spec
+from agent_runtime.context import Context
 app = pathlib.Path(os.environ["AGENT_APP_DIR"])
-entrypoint, instructions, out = sys.argv[1:4]
+entrypoint, instructions, out, stated = sys.argv[1:5]
+stated = json.loads(stated)
 async def mcp(*args, **kwargs):
     raise RuntimeError("no MCP while the tool list is read")
 sys.path.insert(1, str(app))
 module, _, factory = entrypoint.partition(":")
-ctx = types.SimpleNamespace(
+block = stated["metadata"]
+try:
+    metadata = spec.Metadata(**{key: block[key] for key in spec.METADATA_KEYS})
+except (KeyError, TypeError):
+    metadata = None
+ctx = Context(
     workspace=pathlib.Path(os.environ["AGENT_SANDBOX_DIR"]) / "workspace",
     instructions=(app / instructions).read_text(encoding="utf-8"),
     mcp=mcp,
+    name=stated["name"],
+    metadata=metadata,
 )
 agent = getattr(importlib.import_module(module), factory)(ctx)
-tools = [{"name": t.fn.__name__, "effect": t.effect} for t in agent["tools"]]
+tools = [t.policy() for t in agent["tools"]]
 decide = agent.get("decide")
 document = {
     "tools": tools,
@@ -57,7 +74,13 @@ document = {
         "async": inspect.iscoroutinefunction(decide)
         or inspect.iscoroutinefunction(getattr(type(decide), "__call__", None)),
     },
+    "output": None,
 }
+if stated["output"] is not None:
+    try:
+        typed_output.resolve(stated["output"])
+    except typed_output.OutputError as exc:
+        document["output"] = str(exc)
 pathlib.Path(out).write_text(json.dumps(document), encoding="utf-8")
 """
 
@@ -77,9 +100,22 @@ def declared(agent: AgentDir) -> dict:
     return document
 
 
-def code_tools(agent: AgentDir) -> list[dict[str, str]]:
+def code_tools(agent: AgentDir) -> list[dict[str, Any]]:
     """The tools `create_agent` returns, in its order, as the manifest lists them."""
     return read_code(agent)[0]
+
+
+def _attempt(agent: AgentDir) -> tuple[dict | None, dict | None, ToolsError | None]:
+    """The manifest, what the code gave, and why the code could not be read. A manifest
+    that cannot be read leaves all three empty: `check` has said so already."""
+    try:
+        manifest = declared(agent)
+    except ToolsError:
+        return None, None, None
+    try:
+        return manifest, _document(agent), None
+    except ToolsError as e:
+        return manifest, None, e
 
 
 def decide_problems(agent: AgentDir) -> list[str]:
@@ -88,22 +124,37 @@ def decide_problems(agent: AgentDir) -> list[str]:
     cannot be read has nothing to compare for an agent that declares a model, since nothing
     about a model depends on it (`render --check` says why); for `model: null` the
     declaration is exactly what the code must confirm, so that is reported."""
-    try:
-        manifest = declared(agent)
-    except ToolsError:
+    return _decide_problems(agent, *_attempt(agent))
+
+
+def code_problems(agent: AgentDir) -> list[str]:
+    """Everything `check` asks of the code in one reading of it: `decide_problems`, and
+    that the output type a schema 2 manifest names is a dataclass the SDK can hold a
+    session to. An output is not judged when the code cannot be read; `render --check`
+    says why it cannot."""
+    manifest, document, error = _attempt(agent)
+    problems = _decide_problems(agent, manifest, document, error)
+    if document is not None and document.get("output") is not None:
+        problems.append(f"{agent.name}: agent.yaml output: {document['output']}")
+    return problems
+
+
+def _decide_problems(
+    agent: AgentDir, manifest: dict | None, document: dict | None, error: ToolsError | None
+) -> list[str]:
+    if manifest is None:
         return []
     model_free = "model" in manifest and manifest["model"] is None
-    try:
-        _, decide = read_code(agent)
-    except ToolsError as e:
+    if document is None:
         if not model_free:
             return []
         return [
             (
                 f"{agent.name}: agent.yaml declares model: null, but the code could not be "
-                f"read ({e}), so the decide function it requires could not be confirmed"
+                f"read ({error}), so the decide function it requires could not be confirmed"
             )
         ]
+    decide = document["decide"]
     if model_free and not decide["present"]:
         return [
             (
@@ -137,9 +188,27 @@ def decide_problems(agent: AgentDir) -> list[str]:
     return []
 
 
-def read_code(agent: AgentDir) -> tuple[list[dict[str, str]], dict[str, bool]]:
+def read_code(agent: AgentDir) -> tuple[list[dict[str, Any]], dict[str, bool]]:
     """What `create_agent` returns: its tools as the manifest lists them, and what it
     returns for `decide`: whether it is present, callable and an async function."""
+    document = _document(agent)
+    return document["tools"], document["decide"]
+
+
+def _stated(manifest: dict) -> dict[str, Any]:
+    """What the factory's context and the output check take from the manifest."""
+    current = structure.is_current(manifest)
+    output = manifest.get("output")
+    return {
+        "name": str(manifest.get("name") or ""),
+        "metadata": manifest.get("metadata") if current else None,
+        "output": output if current and isinstance(output, str) else None,
+    }
+
+
+def _document(agent: AgentDir) -> dict[str, Any]:
+    """One reading of the code: `tools`, `decide`, and `output`, which is why the output
+    type the manifest names cannot be one, or None."""
     manifest = declared(agent)
     if not agent.src.is_dir():
         raise ToolsError("the agent has no src/ directory, so there is no code to read")
@@ -165,6 +234,7 @@ def read_code(agent: AgentDir) -> tuple[list[dict[str, str]], dict[str, bool]]:
                     str(manifest.get("entrypoint")),
                     str(manifest.get("instructions")),
                     str(out),
+                    json.dumps(_stated(manifest)),
                 ],
                 env=environment,
                 cwd=root,
@@ -191,15 +261,28 @@ def read_code(agent: AgentDir) -> tuple[list[dict[str, str]], dict[str, bool]]:
     for tool in tools:
         if not TOOL_NAME.match(tool["name"]) or not EFFECT.match(tool["effect"]):
             raise ToolsError(f"tool {tool['name']!r} has a name or effect that cannot be listed")
-    return tools, document["decide"]
+        if "toolset" in tool and not TOOLSET.match(tool["toolset"]):
+            raise ToolsError(f"tool {tool['name']!r} has a toolset that cannot be listed")
+        if "timeout_seconds" in tool and type(tool["timeout_seconds"]) is not int:
+            raise ToolsError(f"tool {tool['name']!r} has a timeout that cannot be listed")
+    return document
 
 
-def block(tools: list[dict[str, str]]) -> str:
+def block(tools: list[dict[str, Any]]) -> str:
+    """The `tools:` block: a name and an effect, and the rest of a policy where the code
+    states one. A tool that states none is written as schema 1 always wrote it."""
     if not tools:
         return "tools: []\n"
-    return "tools:\n" + "".join(
-        f"  - name: {_scalar(t['name'])}\n    effect: {t['effect']}\n" for t in tools
-    )
+    return "tools:\n" + "".join(_entry(t) for t in tools)
+
+
+def _entry(tool: dict[str, Any]) -> str:
+    lines = [f"  - name: {_scalar(tool['name'])}", f"    effect: {tool['effect']}"]
+    if "toolset" in tool:
+        lines.append(f"    toolset: {_scalar(tool['toolset'])}")
+    if "timeout_seconds" in tool:
+        lines.append(f"    timeout_seconds: {tool['timeout_seconds']}")
+    return "".join(line + "\n" for line in lines)
 
 
 def _scalar(name: str) -> str:
@@ -212,14 +295,16 @@ def _scalar(name: str) -> str:
 
 
 def _mapping(tools: object) -> dict | None:
-    """name -> effect, or None when the list is not a list of distinct name/effect pairs."""
+    """name -> policy (its effect, and its toolset and timeout where stated), or None when
+    the list is not a list of mappings with distinct names. Any other key of an entry is
+    not the code's to state and is left to `check`."""
     if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
         return None
-    mapping = {t.get("name"): t.get("effect") for t in tools}
+    mapping = {t.get("name"): {k: t.get(k) for k in POLICY if k in t} for t in tools}
     return mapping if len(mapping) == len(tools) else None
 
 
-def with_tools(text: str, tools: list[dict[str, str]]) -> str:
+def with_tools(text: str, tools: list[dict[str, Any]]) -> str:
     """`text` with its top-level `tools:` block replaced, comments inside the block
     included, and everything outside it kept (a missing final newline is added)."""
     lines = text.splitlines(keepends=True)
@@ -260,22 +345,33 @@ def with_tools(text: str, tools: list[dict[str, str]]) -> str:
 
 
 def describe(declared: dict | None, wanted: dict) -> str | None:
-    """How a manifest's name -> effect mapping differs from the code's, or None."""
+    """How a manifest's name -> policy mapping differs from the code's, or None."""
     if declared == wanted:
         return None
     if declared is None:
         return "tools: is not a list of distinct name and effect pairs"
     changes = [
-        f"{name} ({wanted[name]}) is in the code but not listed"
+        f"{name} ({wanted[name].get('effect')}) is in the code but not listed"
         for name in wanted.keys() - declared.keys()
     ]
     changes += [f"{name} is listed but not in the code" for name in declared.keys() - wanted.keys()]
-    changes += [
-        f"{name} is {wanted[name]} in the code but listed {declared[name]}"
-        for name in wanted.keys() & declared.keys()
-        if wanted[name] != declared[name]
-    ]
+    for name in wanted.keys() & declared.keys():
+        code, listed = wanted[name], declared[name]
+        if code.get("effect") != listed.get("effect"):
+            changes.append(
+                f"{name} is {code.get('effect')} in the code but listed {listed.get('effect')}"
+            )
+        for field, what in (("toolset", "toolset"), ("timeout_seconds", "timeout")):
+            if code.get(field) != listed.get(field):
+                changes.append(
+                    f"{name} has the {what} {_said(code.get(field))} in the code but is listed "
+                    f"with {_said(listed.get(field))}"
+                )
     return "; ".join(sorted(changes))
+
+
+def _said(value: object) -> str:
+    return "none" if value is None else str(value)
 
 
 def difference(agent: AgentDir) -> str | None:

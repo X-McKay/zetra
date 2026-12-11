@@ -1,0 +1,4 @@
+{
+  "rule": "a schema 2 spec has no governance block.",
+  "error": "agent.yaml metadata is missing"
+}

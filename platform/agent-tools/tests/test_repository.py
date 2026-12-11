@@ -78,7 +78,7 @@ def test_init_renders_a_repository_that_passes_every_check(repo, capsys):
     assert REV in (repo / "pyproject.toml").read_text()
     assert f"agent-release@{REV}" in (repo / ".github/workflows/release.yml").read_text()
     manifest = yaml.safe_load((repo / "agents" / AGENT / "agent.yaml").read_text())
-    assert manifest["entrypoint"] == "demo_agent.agent:create_agent"
+    assert manifest["entrypoint"] == "demo_agent.factory:create_agent"
     cr = yaml.safe_load((repo / "agents" / AGENT / "deploy/agent.yaml").read_text())
     assert cr["metadata"] == {"name": AGENT, "namespace": "tenant-test"}
     assert cr["spec"]["owner"] == "dev@example.com"
@@ -117,22 +117,25 @@ def test_render_check_reports_hand_edits_and_render_repairs_them(repo, capsys):
 
 def test_a_tool_is_declared_in_the_code_and_render_lists_it(repo, capsys):
     agent = layout.find(repo, AGENT)
-    code = agent.package_dir() / "agent.py"
-    code.write_text(
-        code.read_text()
-        .replace(
-            "from agent_runtime.report import report_tool",
-            "from agent_runtime.report import report_tool\nfrom agent_runtime.tools import Tool",
-        )
-        .replace(
-            '    return {"tools": [report_tool(ctx.workspace)]}',
-            "    async def read_notes() -> dict:\n"
-            '        """Read the notes."""\n'
-            '        return {"notes": (ctx.workspace / "notes.md").read_text()}\n\n'
-            '    return {"tools": [Tool(read_notes, "workspace_read"), '
-            "report_tool(ctx.workspace)]}",
-        )
+    package = agent.package_dir()
+    (package / "tools" / "notes.py").write_text(
+        "from agent_runtime.context import Context\n"
+        "from agent_runtime.tools import Tool, toolset\n\n\n"
+        "def tools(ctx: Context) -> list[Tool]:\n"
+        "    async def read_notes() -> dict:\n"
+        '        """Read the notes."""\n'
+        '        return {"notes": (ctx.workspace / "notes.md").read_text()}\n\n'
+        '    return toolset("notes", "workspace_read", [read_notes], timeout_seconds=5)\n'
     )
+    factory = package / "factory.py"
+    factory.write_text(
+        factory.read_text()
+        .replace(
+            "from demo_agent.tools import report", "from demo_agent.tools import notes, report"
+        )
+        .replace("[*report.tools(ctx)]", "[*notes.tools(ctx), *report.tools(ctx)]")
+    )
+    assert "notes.tools(ctx)" in factory.read_text()
     assert run(repo, "render", "--check") == 1
     err = capsys.readouterr().err
     assert f"agents/{AGENT}/agent.yaml: read_notes (workspace_read) is in the code" in err
@@ -140,8 +143,18 @@ def test_a_tool_is_declared_in_the_code_and_render_lists_it(repo, capsys):
     assert run(repo, "render") == 0
     assert f"agents/{AGENT}/agent.yaml (tools: rewritten from the code)" in capsys.readouterr().out
     assert agent.manifest()["tools"] == [
-        {"name": "read_notes", "effect": "workspace_read"},
-        {"name": "write_report", "effect": "workspace_write"},
+        {
+            "name": "read_notes",
+            "effect": "workspace_read",
+            "toolset": "notes",
+            "timeout_seconds": 5,
+        },
+        {
+            "name": "write_report",
+            "effect": "workspace_write",
+            "toolset": "report",
+            "timeout_seconds": 10,
+        },
     ]
     assert run(repo, "render", "--check") == 0
     assert run(repo, "check") == 0
@@ -614,8 +627,8 @@ def test_an_agent_that_keeps_its_own_pytest_configuration_is_tested_as_before(
         + 'testpaths = ["tests"]\npythonpath = ["src"]\n'
     )
     (agent / "tests" / "test_direct.py").write_text(
-        "from demo_agent import agent\n\n\n"
-        "async def test_the_package_is_importable():\n    assert agent.create_agent\n"
+        "from demo_agent import factory\n\n\n"
+        "async def test_the_package_is_importable():\n    assert factory.create_agent\n"
     )
     monkeypatch.chdir(repo)
     own = pytester.runpytest_subprocess(f"agents/{AGENT}")
@@ -913,7 +926,9 @@ def test_rename_edits_only_the_known_fields(tmp_path, capsys, monkeypatch, old, 
     assert agent.package_dir().name == new_package
     manifest = agent.manifest()
     assert manifest["name"] == new
-    assert manifest["entrypoint"] == f"{new_package}.agent:create_agent"
+    assert manifest["entrypoint"] == f"{new_package}.factory:create_agent"
+    factory = (agent.package_dir() / "factory.py").read_text()
+    assert f"from {new_package}.tools import report" in factory
     assert manifest["instructions"] == f"{new_package}/instructions/base.md"
     cr = agent.agent_cr()
     assert cr["metadata"]["name"] == new and cr["spec"]["identity"] == {"mode": "agent"}

@@ -1,0 +1,4 @@
+{
+  "rule": "an agent with code is written to spec schema 1, which only the platform's own fixtures keep.",
+  "error": "is not written to spec schema 2"
+}

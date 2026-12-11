@@ -1,0 +1,4 @@
+{
+  "rule": "the spec has a top-level key nothing reads.",
+  "error": "agent.yaml toolsets is not a field of the spec"
+}

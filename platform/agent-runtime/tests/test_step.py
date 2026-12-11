@@ -1,5 +1,6 @@
 """The one-boundary protocol (10.4, 11.8), driven as the runner drives it: a subprocess."""
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -626,3 +627,204 @@ def test_a_step_without_the_effect_does_not_run_a_declared_script(sandbox):
     rc, out, _ = sandbox.run(0)
     assert rc == 3 and out["script_run"]["refused"] == "not_offered"
     assert not marker.exists()
+
+
+# --- spec schema 2: the governance block, tool policy and the typed output ---------------------
+
+SPEC_MODULE = '''
+import asyncio
+from dataclasses import dataclass
+from typing import Literal
+
+from agent_runtime import output
+from agent_runtime.tools import Done, ToolCall, toolset
+
+
+@dataclass(frozen=True)
+class Verdict:
+    status: Literal["ok", "bad"]
+    notes: tuple[str, ...] = ()
+
+
+def create_agent(ctx):
+    (ctx.workspace.parent / "built").write_text(
+        ctx.name + " " + ctx.metadata.execution_class + " " + ctx.metadata.governance_tier
+    )
+
+    async def slow(seconds):
+        """Wait."""
+        await asyncio.sleep(float(seconds))
+        return {"waited": seconds}
+
+    async def own_timeout():
+        """Raise the timeout of something the tool itself called."""
+        raise TimeoutError
+
+    async def conclude(status):
+        """Write the output."""
+        if status == "raw":
+            (ctx.workspace / "output.json").write_text('{"status": "unlisted-status-5b2"}')
+            return {"path": "output.json"}
+        return output.write(ctx.workspace, Verdict(status))
+
+    def decide(task, results):
+        if task.get("skip") or results:
+            return Done("finished")
+        return ToolCall("conclude", {"status": task["status"]})
+
+    return {
+        "tools": toolset("probe", "workspace_read", [slow, own_timeout], timeout_seconds=1)
+        + toolset("reporting", "workspace_write", [conclude], timeout_seconds=5),
+        "decide": decide,
+    }
+'''
+
+SPEC_MANIFEST = {
+    "schema_version": 2,
+    "name": "conformance",
+    "entrypoint": "fakeagent:create_agent",
+    "instructions": "instructions/base.md",
+    "model": None,
+    "metadata": {
+        "contract_version": 1,
+        "execution_class": "durable",
+        "governance_tier": "low",
+        "data_classification": "internal",
+    },
+    "output": "fakeagent:Verdict",
+    "tools": [
+        {"name": "slow", "effect": "workspace_read", "toolset": "probe", "timeout_seconds": 1},
+        {
+            "name": "own_timeout",
+            "effect": "workspace_read",
+            "toolset": "probe",
+            "timeout_seconds": 1,
+        },
+        {
+            "name": "conclude",
+            "effect": "workspace_write",
+            "toolset": "reporting",
+            "timeout_seconds": 5,
+        },
+    ],
+}
+
+SPEC_METADATA = SPEC_MANIFEST["metadata"]
+
+
+def spec_app(sandbox, **changes):
+    make_decide_app(sandbox.root / "app", {**SPEC_MANIFEST, **changes}, SPEC_MODULE)
+    return sandbox
+
+
+def test_a_schema_2_session_completes_with_its_typed_output(sandbox):
+    spec_app(sandbox)
+    task = {"status": "ok"}
+    assert sandbox.run(0, task)[0] == 0
+    assert (sandbox.root / "sandbox" / "built").read_text() == "conformance durable low"
+    rc, out, _ = sandbox.run(1, task)
+    assert (rc, out["tool"]) == (0, "conclude")
+    rc, out, _ = sandbox.run(2, task)
+    assert (rc, out["done"], out["summary"]) == (2, True, "finished")
+    assert json.loads((sandbox.workspace / "output.json").read_text()) == {
+        "notes": [],
+        "status": "ok",
+    }
+
+
+def test_a_session_that_ends_without_its_output_is_an_agent_error(sandbox):
+    spec_app(sandbox)
+    rc, out, _ = sandbox.run(0, {"skip": True})
+    assert (rc, out["done"]) == (3, False)
+    assert out["summary"] == (
+        "agent error: the session ended without its output: output.json was not written"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "says"),
+    [
+        ("raw", "output.status must be one of the values its type lists"),  # written around write
+        ("wrong", "output.json was not written"),  # `write` refused it, so nothing was written
+    ],
+)
+def test_a_session_whose_output_is_not_its_type_is_an_agent_error(sandbox, status, says):
+    spec_app(sandbox)
+    task = {"status": status}
+    assert sandbox.run(0, task)[0] == 0
+    assert sandbox.run(1, task)[0] == 0
+    rc, out, _ = sandbox.run(2, task)
+    assert rc == 3 and out["summary"].endswith(says)
+    assert "unlisted-status-5b2" not in "".join(sandbox.outputs)
+
+
+def test_an_agent_that_declares_no_output_completes_without_one(sandbox):
+    manifest = {k: v for k, v in SPEC_MANIFEST.items() if k != "output"}
+    make_decide_app(sandbox.root / "app", manifest, SPEC_MODULE)
+    assert sandbox.run(0, {"skip": True})[0] == 2
+
+
+def test_a_tool_is_cancelled_at_its_timeout_and_the_model_is_told(sandbox):
+    spec_app(sandbox)
+    sandbox.seed(tool_call_state("slow", {"seconds": "20"}))
+    rc, out, _ = sandbox.run(0, timeout=15)
+    assert (rc, out["tool"]) == (0, "slow")
+    assert json.loads(sandbox.saved()["messages"][-1]["content"]) == {"error": "timeout"}
+
+
+def test_a_timeout_the_tool_raises_itself_is_its_own_error(sandbox):
+    spec_app(sandbox)
+    sandbox.seed(tool_call_state("own_timeout", {}))
+    assert sandbox.run(0)[0] == 0
+    assert json.loads(sandbox.saved()["messages"][-1]["content"]) == {"error": "TimeoutError"}
+
+
+@pytest.mark.parametrize(
+    ("changes", "says"),
+    [
+        ({"metadata": None}, "metadata is missing"),
+        ({"metadata": {**SPEC_METADATA, "execution_class": "human_governed"}}, "not offered"),
+        ({"metadata": {**SPEC_METADATA, "execution_class": "ephemeral"}}, "at least durable"),
+        ({"metadata": {**SPEC_METADATA, "governance_tier": "none"}}, "governance_tier"),
+        ({"toolsets": {}}, "toolsets is not a field of the spec"),
+    ],
+)
+def test_an_incomplete_spec_is_an_agent_error_before_any_agent_code_runs(sandbox, changes, says):
+    spec_app(sandbox, **changes)
+    rc, out, _ = sandbox.run(0, {"skip": True})
+    assert rc == 3 and out["summary"].startswith("agent error: SpecError:")
+    assert says in out["summary"]
+    assert not (sandbox.root / "sandbox" / "built").exists()
+
+
+def test_a_tool_whose_code_and_manifest_disagree_on_policy_is_an_agent_error(sandbox):
+    tools = [dict(t) for t in SPEC_MANIFEST["tools"]]
+    tools[0]["timeout_seconds"] = 2
+    spec_app(sandbox, tools=tools)
+    rc, out, _ = sandbox.run(0, {"skip": True})
+    assert rc == 3 and "the policy of the tool slow does not match its manifest" in out["summary"]
+
+
+@pytest.mark.parametrize("reference", ["fakeagent:Missing", "fakeagent:create_agent"])
+def test_an_output_type_that_is_not_one_is_an_agent_error_at_the_first_boundary(sandbox, reference):
+    spec_app(sandbox, output=reference)
+    rc, out, _ = sandbox.run(0, {"status": "ok"})
+    assert rc == 3 and "OutputError" in out["summary"]
+
+
+def test_a_schema_1_agent_is_built_with_the_same_context_and_no_metadata(sandbox, monkeypatch):
+    manifest = {**MANIFEST, "entrypoint": "ctxagent:create_agent", "tools": []}
+    make_app(sandbox.root / "app", manifest)
+    (sandbox.root / "app" / "ctxagent.py").write_text(
+        "SEEN = []\n\ndef create_agent(ctx):\n    SEEN.append(ctx)\n    return {'tools': []}\n"
+    )
+    monkeypatch.setenv("AGENT_APP_DIR", str(sandbox.root / "app"))
+    monkeypatch.setenv("AGENT_SANDBOX_DIR", str(sandbox.root / "sandbox"))
+    monkeypatch.syspath_prepend(str(sandbox.root / "app"))
+    assert step.build_agent(manifest) == ("You are a test agent.", {})
+    ctx = sys.modules["ctxagent"].SEEN[-1]
+    assert (type(ctx).__name__, ctx.name, ctx.metadata) == ("Context", "conformance", None)
+    assert ctx.instructions == "You are a test agent."
+    assert ctx.workspace == sandbox.root / "sandbox" / "workspace"
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ctx.workspace = sandbox.root

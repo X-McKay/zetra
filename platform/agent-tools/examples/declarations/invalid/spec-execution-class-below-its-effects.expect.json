@@ -1,0 +1,4 @@
+{
+  "rule": "an agent that writes its workspace calls itself ephemeral.",
+  "error": "the effect workspace_write, which needs at least durable"
+}

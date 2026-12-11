@@ -26,17 +26,18 @@ repository's workflow, that Kubani stages and approves. See
 [agent authoring](docs/agents.md) and [the platform](docs/platform.md).
 
 ```python
-from agent_runtime.tools import Tool
+# agents/my-agent/src/my_agent/factory.py: puts the parts together, holds no logic
+from agent_runtime.context import Context
+
+from my_agent.tools import report
 
 
-def create_agent(ctx) -> dict:
-    async def write_report(content: str) -> dict:
-        """Write the report; at most 150 words of plain text."""
-        (ctx.workspace / "report.md").write_text(content.rstrip() + "\n", encoding="utf-8")
-        return {"path": "report.md"}
-
-    return {"tools": [Tool(write_report, "workspace_write")]}
+def create_agent(ctx: Context) -> dict:
+    return {"tools": [*report.tools(ctx)]}
 ```
+
+Each agent keeps its spec, factory, tools, instructions and skills apart, as
+[agent structure](docs/agent-structure.md) lays out.
 
 `zetra init --harness` renders the OpenShell local-harness project (a Google ADK
 `LlmAgent`, fixture evaluation, `zetra build`); that path is described below and in

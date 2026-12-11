@@ -1,0 +1,4 @@
+{
+  "rule": "the governance block names an owner, which is a field of the Agent resource and not of the spec.",
+  "error": "metadata.owner is not a field of the spec"
+}

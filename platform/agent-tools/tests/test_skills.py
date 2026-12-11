@@ -47,8 +47,8 @@ def make_skill(repo, name="row-count", *, sidecar=SIDECAR, body="Count rows.\n")
     directory = repo / "skills" / name
     (directory / "scripts").mkdir(parents=True, exist_ok=True)
     (directory / "SKILL.md").write_text(
-        f"---\nname: {name}\ndescription: Counts rows in a table.\nmetadata:\n  version: '1.2'\n"
-        f"---\n{body}"
+        f"---\nname: {name}\ndescription: Counts rows in a table.\nmetadata:\n"
+        f"  owner: data-platform\n  version: '1.2.0'\n---\n{body}"
     )
     (directory / "scripts" / "count.py").write_text("print(1)\n")
     if sidecar is not None:
@@ -305,6 +305,7 @@ assert skills.notes(agent, agent.manifest()) == [], "notes"
 assert skills.release_entries(agent) == [], "release"
 assert not skills.write_lock(agent) and not skills.lock_differences(agent), "lock"
 (root / "uv.lock").write_text("version = 1\\n")  # `init` leaves the lock to uv
+# The spec's rules are the SDK's: `check` says to install it, and passes nothing unread.
 sys.exit(cli.main(["--repo", str(root), "check"]))
 """
 
@@ -319,4 +320,10 @@ def test_an_agent_that_lists_no_skill_is_rendered_and_checked_without_the_sdk(tm
         text=True,
         check=False,
     )
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr.splitlines() == [
+        (
+            "plain-agent: agent.yaml is at schema 2 and the SDK that states its rules is not "
+            "installed; install the workspace first: `just setup`"
+        )
+    ]

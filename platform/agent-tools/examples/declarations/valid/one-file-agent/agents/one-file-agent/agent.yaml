@@ -1,8 +1,13 @@
 # Valid: the one-file layout. The author edits this file only; deploy/agent.yaml is generated from the requires block, and the model is an alias.
-schema_version: 1
+schema_version: 2
 name: one-file-agent
-entrypoint: one_file_agent.agent:create_agent
+entrypoint: one_file_agent.factory:create_agent
 instructions: one_file_agent/instructions/base.md
+metadata:
+  contract_version: 1
+  execution_class: durable
+  governance_tier: low
+  data_classification: internal
 model:
   backend: llm-main
   name: main
@@ -11,6 +16,8 @@ model:
 tools:
   - name: write_report
     effect: workspace_write
+    toolset: report
+    timeout_seconds: 10
 requires:
   owner: dev@example.com
   description: Reads one report.

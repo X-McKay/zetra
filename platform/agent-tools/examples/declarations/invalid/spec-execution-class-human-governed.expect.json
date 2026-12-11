@@ -1,0 +1,4 @@
+{
+  "rule": "the spec claims a person approves the agent's actions, a control this platform does not have.",
+  "error": "metadata.execution_class human_governed is not offered"
+}

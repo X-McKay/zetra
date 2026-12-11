@@ -1,0 +1,4 @@
+{
+  "rule": "a tool states a retry policy, which nothing on this platform reads.",
+  "error": "tools[0].retry_safety is not a field of a tool"
+}

@@ -1,7 +1,12 @@
-schema_version: 1
+schema_version: 2
 name: @@AGENT@@
-entrypoint: @@PACKAGE@@.agent:create_agent
+entrypoint: @@PACKAGE@@.factory:create_agent
 instructions: @@PACKAGE@@/instructions/base.md
+metadata:
+  contract_version: 1
+  execution_class: durable
+  governance_tier: low
+  data_classification: internal
 model:
   backend: llm-main
   name: Qwen3.6-35B-A3B-NVFP4
@@ -10,3 +15,5 @@ model:
 tools:
   - name: write_report
     effect: workspace_write
+    toolset: report
+    timeout_seconds: 10

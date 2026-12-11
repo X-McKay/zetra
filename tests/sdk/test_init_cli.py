@@ -39,7 +39,11 @@ def test_init_renders_a_platform_agent_repository(tmp_path):
     assert (root / ".github/workflows/release.yml").is_file()
     assert REV in (root / "pyproject.toml").read_text()
     manifest = yaml.safe_load((root / "agents/my-agent/agent.yaml").read_text())
-    assert manifest["entrypoint"] == "my_agent.agent:create_agent"
+    assert manifest["entrypoint"] == "my_agent.factory:create_agent"
+    assert (
+        manifest["schema_version"] == 2
+        and (root / "agents/my-agent/src/my_agent/tools/report.py").is_file()
+    )
     cr = yaml.safe_load((root / "agents/my-agent/deploy/agent.yaml").read_text())
     assert cr["spec"]["owner"] == "dev@example.com"
     assert cr["metadata"]["namespace"] == "tenant-test"

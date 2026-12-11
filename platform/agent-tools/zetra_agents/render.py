@@ -536,6 +536,7 @@ def rename(repo: Path, old: str, new: str) -> list[Path]:
                 f"instructions: {new_package}/",
                 True,
             ),
+            (re.compile(rf"^output: {module}\.", re.MULTILINE), f"output: {new_package}.", False),
         ],
     )
     edit(

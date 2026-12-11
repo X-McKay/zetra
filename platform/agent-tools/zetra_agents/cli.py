@@ -281,7 +281,7 @@ def version_check_command(repo: Path, base: str) -> int:
 def code_problems(agent: layout.AgentDir) -> list[str]:
     """What only the agent's code can show, once its files are in order. A conformance
     fixture's factory refuses to run outside its image, so a fixture is not read."""
-    return manifest.decide_problems(agent) if layout.image_target(agent) == "runtime" else []
+    return manifest.code_problems(agent) if layout.image_target(agent) == "runtime" else []
 
 
 def skill_notes(agent: layout.AgentDir) -> list[str]:
