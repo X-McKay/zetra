@@ -8,7 +8,7 @@ dependencies = [
     "google-adk==2.12.0",
     "google-genai==2.31.0",
     "httpx==0.28.1",
-    "litellm==1.95.0",
+    "litellm==1.101.3",
     "openshell==0.1.4",
     "temporalio==1.34.0",
     "zetra-agents",
